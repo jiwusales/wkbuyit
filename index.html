@@ -849,7 +849,10 @@ const other=/(貼紙|貼紙組|ステッカー|シール|鑰匙圈|鑰匙扣|キ
 if(other.test(n))return false;
 return true;
 }
-function itemCartLimit(i,dollLimit){return isLimitedDoll(i)?Math.max(1,Math.min(2,Number(dollLimit)||1)):Infinity}
+function itemCartLimit(item,limit){
+  if(Number(limit)===1)return 1;
+  return isLimitedDoll(item)?Math.max(1,Math.min(2,Number(limit)||1)):Infinity;
+}
 
 // Different products share the first eligible car; only per-item limits create more cars.
 function makeOrderPlan(items,dollLimit){
@@ -927,7 +930,7 @@ e.preventDefault();grid.classList.remove("drag-over");
 if(!dragging||dragging.from===n)return;
 const from=dragging.from,to=n,item=dragging.item,key=itemOrderKey(item),limit=itemCartLimit(item,dollLimit);
 const current=cars[to].items.filter(x=>itemOrderKey(x)===key).length;
-if(Number.isFinite(limit)&&current>=limit)return alert(`娃類商品這一車最多只能放 ${limit} 個`);
+if(Number.isFinite(limit)&&current>=limit)return alert(`同品項每車最多只能放 ${limit} 件`);
 const idx=cars[from].items.indexOf(item);if(idx<0)return;
 cars[from].items.splice(idx,1);cars[to].items.push(item);
 recalcCar(cars[from]);recalcCar(cars[to]);
@@ -1014,7 +1017,7 @@ function renderItems(){
           input.max="2";
           input.inputMode="numeric";
           input.placeholder="數量";
-          input.title="只限制吊娃／娃，每車可放 1 或 2 個";
+          input.title="輸入 1 時每車所有品項各限 1 件。輸入 2 時每車吊娃與娃各限 2 件";
           input.value=orderLimits[c]||"";
           d.appendChild(input);
 
@@ -1034,7 +1037,7 @@ function renderItems(){
           confirmBtn.onclick=()=>{
             const v=String(input.value||"").trim();
             if(!v){delete orderLimits[c];renderItems();return}
-            if(!["1","2"].includes(v))return alert("娃類限購數量請輸入 1 或 2");
+            if(!["1","2"].includes(v))return alert("每車限購數量請輸入 1 或 2");
             orderLimits[c]=v;
             renderItems();
           };
@@ -2203,7 +2206,7 @@ function restoreCarsSafely(
 
 
   /*
-    先完全照舊車序還原
+    先照舊車序還原
   */
 
   (plan?.cars||[])
@@ -2348,12 +2351,25 @@ function restoreCarsSafely(
     );
 
 
-  /*
-    新商品才補進現有排單
-    舊商品完全不搬
-  */
+  // 保留舊排車原位，只挪走同車超過 1 件的同品項。
+  const overflow=[];
+  if(Number(dollLimit)===1){
+    for(const car of cars){
+      const seen=new Set();
+      car.items=car.items.filter(item=>{
+        const key=itemOrderKey(item);
+        if(seen.has(key)){
+          overflow.push(item);
+          return false;
+        }
+        seen.add(key);
+        return true;
+      });
+      recalcRestoredCar(car);
+    }
+  }
 
-  newItems.forEach(
+  [...overflow,...newItems].forEach(
     item=>{
 
       const key=
@@ -3349,7 +3365,7 @@ async function(
     ){
 
       alert(
-        `娃類商品這一車最多只能放 ${limit} 個`
+        `同品項每車最多只能放 ${limit} 件`
       );
 
       return;

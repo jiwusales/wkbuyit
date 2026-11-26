@@ -8,7 +8,9 @@ function normalizeItem(item,carNumber){
  let url;try{url=new URL(item.url);}catch{fail();}
  const host=url.hostname.toLowerCase().replace(/^www\./,''),match=url.pathname.match(/\/products\/([^/]+)\/?$/);
  if(url.protocol!=='https:'||url.port||url.username||url.password||!HOSTS.has(host)||!match)fail();
- const variant=url.searchParams.get('variant');url.hostname=host;url.pathname='/products/'+match[1];url.search='';url.hash='';if(variant)url.searchParams.set('variant',variant);
+ const selected=String(item.variantId??'');
+ if(selected&&!/^\d+$/.test(selected))throw Error(`第 ${carNumber} 車的商品尺寸無法確認，請重新選擇。`);
+ const variant=selected||url.searchParams.get('variant');url.hostname=host;url.pathname='/products/'+match[1];url.search='';url.hash='';if(variant)url.searchParams.set('variant',variant);
  return {host,url:url.href,title:String(item.name||item.title||'').slice(0,1000),image:typeof item.img==='string'&&/^https?:\/\//.test(item.img)?item.img.slice(0,4000):''};
 }
 async function digest(value){
@@ -27,15 +29,18 @@ async function digest(value){
  }
  return hash.map(x=>x.toString(16).padStart(8,'0')).join('');
 }
-async function buildPayload(cars,{category='',tab='',isHidden=()=>false,carIndexOffset=0}={}){
+function visibleCarItems(car,number,isHidden=()=>false){
+ if(!Array.isArray(car?.items)||car.items.length>5000)throw Error(`第 ${number} 車資料無法確認。`);
+ return car.items.filter(item=>!isHidden(item));
+}
+async function buildPayload(cars,{category='',tab='',isHidden,carIndexOffset=0}={}){
  if(!Number.isInteger(carIndexOffset)||carIndexOffset<0||carIndexOffset>999)throw Error('車次無法確認，請重新整理後再試。');
  if(!Array.isArray(cars)||cars.length>1000||cars.length+carIndexOffset>1000)throw Error('排車資料無法確認，請重新整理後再試。');
  // Capture all visible cards before the first await, so a later drag cannot mix snapshots.
  const prepared=[];
  cars.forEach((car,relativeIndex)=>{
   const index=relativeIndex+carIndexOffset;
-  if(!Array.isArray(car?.items)||car.items.length>5000)throw Error(`第 ${index+1} 車資料無法確認。`);
-  const visible=car.items.filter(item=>!isHidden(item));if(!visible.length)return;
+  const visible=visibleCarItems(car,index+1,isHidden);if(!visible.length)return;
   const aggregated=new Map();let host='';
   visible.forEach(item=>{
    const normalized=normalizeItem(item,index+1);
@@ -96,11 +101,25 @@ function mountCar(numberColumn,getCar,options={}){
   state={panel,button,status,getCar,options,busy:false};states.set(numberColumn,state);
   button.onclick=async()=>{
    if(state.busy)return;state.busy=true;button.disabled=true;status.textContent='傳送中…';
+   status.removeAttribute('title');
    try{
-    const payload=await buildPayload([state.getCar()],{...state.options,carIndexOffset:state.options.carIndex});
+    const options={...state.options,carIndexOffset:state.options.carIndex};
+    let car=state.getCar();
+    if(typeof options.prepareItems==='function'&&Number.isInteger(options.carIndexOffset)&&options.carIndexOffset>=0&&options.carIndexOffset<1000){
+     const visible=visibleCarItems(car,options.carIndexOffset+1,options.isHidden).map(item=>({...item}));
+     if(visible.length){
+      status.textContent='準備商品…';
+      const items=await options.prepareItems(visible);
+      if(items===null){status.textContent='';return;}
+      car={items};
+      options.isHidden=undefined;
+      status.textContent='傳送中…';
+     }
+    }
+    const payload=await buildPayload([car],options);
     const result=await sendPayload(payload);
     status.textContent=Number(result.added)>0?'已匯入':'已在清單';
-    status.title=`第 ${state.options.carIndex+1} 車：已匯入 ${Number(result.added)||0} 車，略過 ${Number(result.skipped)||0} 車重複清單。`;
+    status.title=`第 ${options.carIndexOffset+1} 車：已匯入 ${Number(result.added)||0} 車，略過 ${Number(result.skipped)||0} 車重複清單。`;
    }catch(error){status.textContent=error.message||'傳送失敗，請重試。';status.title=status.textContent;}
    finally{state.busy=false;button.disabled=false;}
   };

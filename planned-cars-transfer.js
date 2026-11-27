@@ -41,12 +41,17 @@ async function buildPayload(cars,{category='',tab='',isHidden,carIndexOffset=0}=
  cars.forEach((car,relativeIndex)=>{
   const index=relativeIndex+carIndexOffset;
   const visible=visibleCarItems(car,index+1,isHidden);if(!visible.length)return;
-  const aggregated=new Map();let host='';
+  const aggregated=new Map(),optionsByURL=new Map();let host='';
   visible.forEach(item=>{
    const normalized=normalizeItem(item,index+1);
    if(host&&host!==normalized.host)throw Error(`第 ${index+1} 車包含不同官網的商品，請分車後再傳送。`);
    host=normalized.host;
    const existing=aggregated.get(normalized.url);
+   const option=String(item.orderOption||'');
+   if(existing&&optionsByURL.get(normalized.url)!==option){
+    throw Error(`第 ${index+1} 車的「${normalized.title}」共用網址，但款式編號尚未載入，請重新整理清單再傳送。`);
+   }
+   optionsByURL.set(normalized.url,option);
    if(existing){existing.quantity++;if(existing.quantity>999)throw Error(`第 ${index+1} 車同款商品超過 999 件，未傳送。`);}
    else aggregated.set(normalized.url,{url:normalized.url,title:normalized.title,image:normalized.image,quantity:1});
   });
@@ -104,19 +109,7 @@ function mountCar(numberColumn,getCar,options={}){
    status.removeAttribute('title');
    try{
     const options={...state.options,carIndexOffset:state.options.carIndex};
-    let car=state.getCar();
-    if(typeof options.prepareItems==='function'&&Number.isInteger(options.carIndexOffset)&&options.carIndexOffset>=0&&options.carIndexOffset<1000){
-     const visible=visibleCarItems(car,options.carIndexOffset+1,options.isHidden).map(item=>({...item}));
-     if(visible.length){
-      status.textContent='準備商品…';
-      const items=await options.prepareItems(visible);
-      if(items===null){status.textContent='';return;}
-      car={items};
-      options.isHidden=undefined;
-      status.textContent='傳送中…';
-     }
-    }
-    const payload=await buildPayload([car],options);
+    const payload=await buildPayload([state.getCar()],options);
     const result=await sendPayload(payload);
     status.textContent=Number(result.added)>0?'已匯入':'已在清單';
     status.title=`第 ${options.carIndexOffset+1} 車：已匯入 ${Number(result.added)||0} 車，略過 ${Number(result.skipped)||0} 車重複清單。`;

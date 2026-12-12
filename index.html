@@ -319,7 +319,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(helper
 window.addEventListener('storage',event=>{if([HELPER_AUTH_KEY,HELPER_TRUST_KEY].includes(event.key)&&!helperAuthenticated&&helperToken())void helperInit();});
 setInterval(()=>{if(helperAuthenticated&&navigator.onLine&&helperWriteJobs.length)void helperDrainWrites();},30000);
 // helper-db:end
-const IMG="https://i.postimg.cc/bv5xRs04/image.png";
+const IMG="https://raw.githubusercontent.com/jiwusales/imgh/main/images_1350/image_885310d2.png";
 const SITES={chiikawa:"https://chiikawamarket.jp",nagano:"https://nagano-market.jp",mogu:"https://chiikawamogumogu.shop",pocket:"https://chiikawa-pocket-goods-store.com",talking:"https://shop.talking.design"},ALLOWED=Object.values(SITES);
 const MAIN_GROUPS=["ナガノ","ちいかわ","人魚島","ちいかわ樂園"];
 const HIDE_ROLES=["其他角色","綜合角色","全角色","三小隻","水族","食物","動物"];

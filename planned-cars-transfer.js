@@ -37,6 +37,12 @@ function visibleCarItems(car,number,isHidden=()=>false){
 function sourceHost(value){
  try{const url=new URL(value);return url.protocol==='https:'&&!url.port&&!url.username&&!url.password?url.hostname.toLowerCase().replace(/^www\./,''):'';}catch{return '';}
 }
+function announcementShop(value){
+ const source=sourceHost(value);
+ if(source==='nagano-info.jp')return 'nagano-market.jp';
+ if(source==='chiikawa-info.jp')return 'chiikawamarket.jp';
+ return '';
+}
 function prelaunchItem(item,number,optionFor){
  const title=String(item.japaneseName||'').trim();
  if(!title||title.length>1000||/[\u0000-\u001f\u007f]/.test(title))throw Error(`第 ${number} 車的「${item.name||'商品'}」缺日文名，未傳送。`);
@@ -46,11 +52,11 @@ function prelaunchItem(item,number,optionFor){
 }
 function prepareCar(visible,index,optionFor){
  if(!visible.length)return [];
- const known=new Set(visible.map(i=>sourceHost(i.url||i._siteOrigin)).filter(Boolean));
+ const known=new Set(visible.map(i=>announcementShop(i.url)||sourceHost(i.url||i._siteOrigin)).filter(Boolean));
  if(known.size!==1)throw Error(`第 ${index+1} 車無法確認同一官網，請核對商品來源後再傳送。`);
  const [host]=known,aggregated=new Map(),optionsByURL=new Map(),byName=new Map();
  for(const item of visible){
-  if(!String(item.url||'').trim()){
+  if(!String(item.url||'').trim()||announcementShop(item.url)){
    if(!PRELAUNCH_HOSTS.has(host))throw Error(`第 ${index+1} 車的官網不支援按日文名預登。`);
    const named=prelaunchItem(item,index+1,optionFor);
    const titleKey=named.title.normalize('NFKC').trim().replace(host==='chiikawamarket.jp'?/^ちいかわ\s+/:host==='nagano-market.jp'?/^ナガノキャラクターズ\s*/:/^ちいかわぽけっと\s*/,'').replace(/[\s()]/g,'').toLowerCase();

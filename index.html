@@ -183,7 +183,7 @@ body.latest-tab .nav-bar a{padding:5px 3px}
 <button class="btn-checkout" id="send-btn" onclick="handleFinalCheckout()">匯入官網購物車</button>
 </div></div>
 
-<script src="planned-cars-transfer.js?v=20261218-prelaunch-names"></script>
+<script src="planned-cars-transfer.js?v=20261218-announcement-hidden"></script>
 <script src="helper-images.js"></script>
 
 <script>
@@ -460,6 +460,13 @@ function updateHiddenToolbar(){
 function col(a,...n){for(const x of n){const i=a.indexOf(x);if(i>=0)return i}return-1}
 function getV(r,i){if(i<0||!r.c||!r.c[i])return"";const c=r.c[i];return String(c.v??c.f??"").trim()}
 function originOf(u){try{return new URL(u).origin}catch{return""}}
+function planningShopOrigin(url){
+  const origin=originOf(url);
+  if(["nagano-info.jp","chiikawa-info.jp"].includes(hostKey(origin))){
+    return hostKey(origin)==="nagano-info.jp"?SITES.nagano:SITES.chiikawa;
+  }
+  return origin;
+}
 function siteName(o){return o===SITES.chiikawa?"ちいかわ":o===SITES.nagano?"ナガノ":o===SITES.mogu?"もぐもぐ本舖":o===SITES.pocket?"ちいかわポケット":o===SITES.talking?"Talking":hostKey(o)||"未知官網"}
 function yen(v){const n=Number(String(v||"").replace(/[^\d.-]/g,""));return Number.isFinite(n)?n:0}
 function fmt(n){return Math.round(n).toLocaleString("ja-JP")}
@@ -914,16 +921,24 @@ async function switchTab(key){
     if(ticket!==helperLoadTicket||!helperAuthenticated)return;
 
     if(['pending','latest','reminder'].includes(key)){
-      const groupSites=new Map();
+      const groupSites=new Map(),knownJapanese=new Map();
+      const exactKey=i=>JSON.stringify([norm(i.group),norm(i.name),norm(i.role)]);
       for(const item of rows){
-        const origin=originOf(item.url),group=norm(item.group);
-        if(!origin||!group)continue;
-        if(!groupSites.has(group))groupSites.set(group,new Set());
-        groupSites.get(group).add(origin);
+        const origin=planningShopOrigin(item.url),group=norm(item.group);
+        if(!group)continue;
+        if(origin){
+          if(!groupSites.has(group))groupSites.set(group,new Set());
+          groupSites.get(group).add(origin);
+        }
+        if(item.japaneseName){
+          const key=exactKey(item);
+          if(!knownJapanese.has(key))knownJapanese.set(key,new Set());
+          knownJapanese.get(key).add(item.japaneseName);
+        }
       }
       rows=rows.map(item=>{
-        const sites=groupSites.get(norm(item.group));
-        return {...item,_siteOrigin:originOf(item.url)||(sites?.size===1?[...sites][0]:"")};
+        const sites=groupSites.get(norm(item.group)),names=knownJapanese.get(exactKey(item));
+        return {...item,japaneseName:item.japaneseName||(names?.size===1?[...names][0]:""),_siteOrigin:planningShopOrigin(item.url)||(sites?.size===1?[...sites][0]:"")};
       });
       rows=await helperResolveLaunchOptions(rows);
       if(ticket!==helperLoadTicket||!helperAuthenticated)return;
@@ -986,6 +1001,16 @@ renderFilters();renderItems();
 // Planning is independent of the extension's supported checkout sites.
 function planGroup(items){return ["pending","latest","reminder"].includes(currentTab)&&items.length>0}
 const planCarByShippingBadge=new WeakMap();
+function visiblePlannedItems(car){return car.items.filter(i=>!isItemHidden(i))}
+function summarizePlannedCar(car){
+  car.total=0;
+  car.counts=Object.create(null);
+  for(const item of visiblePlannedItems(car)){
+    car.total+=yen(item.originalPrice);
+    const key=itemOrderKey(item);
+    car.counts[key]=(car.counts[key]||0)+1;
+  }
+}
 function paintCarShipping(node,car){
   const {text,ok}=carShippingStatus(car);
   planCarByShippingBadge.set(node,car);
@@ -994,15 +1019,15 @@ function paintCarShipping(node,car){
   node.classList.toggle("auto-order-warn",!ok);
 }
 function carShippingStatus(car){
-  const sites=new Set(car.items.map(i=>hostKey(originOf(i.url)||i._siteOrigin||"")));
+  const items=visiblePlannedItems(car),sites=new Set(items.map(i=>hostKey(i._siteOrigin||planningShopOrigin(i.url))));
   if(sites.size>1)return {text:"各網站運費分開計算",ok:false};
   const host=[...sites][0];
   const cfg=host?shippingSettings[host]:null;
   const target=cfg?yen(cfg.free):host===hostKey(SITES.chiikawa)?11000:0;
-  if(!car.items.length)return {text:"",ok:false};
+  if(!items.length)return {text:"",ok:false};
   if(!target)return {text:/^x$/i.test(String(cfg?.free||"").trim())?"不適用免運":"未設定免運門檻",ok:false};
   if(car.total>=target)return {text:"✓ 已達免運",ok:true};
-  if(car.items.some(i=>!yen(i.originalPrice)))return {text:"有商品無原價，免運未確認",ok:false};
+  if(items.some(i=>!yen(i.originalPrice)))return {text:"有商品無原價，免運未確認",ok:false};
   return {text:`免運差 ¥${fmt(target-car.total)}`,ok:false};
 }
 function itemOrderKey(i){
@@ -1024,7 +1049,7 @@ function itemCartLimit(item,limit){
 // Different products share the first eligible car; only per-item limits create more cars.
 function makeOrderPlan(items,dollLimit){
 const cars=[];
-items.forEach(item=>{
+items.filter(i=>!isItemHidden(i)).forEach(item=>{
 const key=itemOrderKey(item),limit=itemCartLimit(item,dollLimit);
 let car=cars.find(car=>(car.counts[key]||0)<limit);
 if(!car){car={items:[],total:0,counts:{}};cars.push(car);}
@@ -1032,6 +1057,11 @@ car.items.push(item);
 car.total+=yen(item.originalPrice);
 car.counts[key]=(car.counts[key]||0)+1;
 });
+const hidden=items.filter(isItemHidden);
+if(hidden.length){
+ if(!cars.length)cars.push({items:[],total:0,counts:{}});
+ cars[0].items.push(...hidden);
+}
 return cars;
 }
 
@@ -2488,38 +2518,7 @@ function findSavedItem(
    重算車
 ========================= */
 
-function recalcRestoredCar(
-  car
-){
-
-  car.total=
-    car.items.reduce(
-      (sum,i)=>
-        sum+
-        yen(
-          i.originalPrice
-        ),
-      0
-    );
-
-
-  car.counts={};
-
-
-  car.items.forEach(
-    i=>{
-
-      const key=
-        itemOrderKey(i);
-
-
-      car.counts[key]=
-        (car.counts[key]||0)+1;
-
-    }
-  );
-
-}
+function recalcRestoredCar(car){summarizePlannedCar(car)}
 
 
 /* =========================
@@ -2691,6 +2690,7 @@ function restoreCarsSafely(
     for(const car of cars){
       const seen=new Set();
       car.items=car.items.filter(item=>{
+        if(isItemHidden(item))return true;
         const key=itemOrderKey(item);
         if(seen.has(key)){
           overflow.push(item);
@@ -2712,11 +2712,7 @@ function restoreCarsSafely(
         );
 
 
-      const limit=
-        itemCartLimit(
-          item,
-          dollLimit
-        );
+      const limit=isItemHidden(item)?Infinity:itemCartLimit(item,dollLimit);
 
 
       const choices=
@@ -2729,13 +2725,7 @@ function restoreCarsSafely(
               n,
 
               count:
-                car.items
-                  .filter(
-                    x=>
-                      itemOrderKey(x)===
-                      key
-                  )
-                  .length
+                car.counts[key]||0
 
             })
           )
@@ -3199,38 +3189,7 @@ async function(
    重算單車
 ========================= */
 
-  function recalcCar(
-    car
-  ){
-
-    car.total=
-      car.items.reduce(
-        (sum,i)=>
-          sum+
-          yen(
-            i.originalPrice
-          ),
-        0
-      );
-
-
-    car.counts={};
-
-
-    car.items.forEach(
-      i=>{
-
-        const key=
-          itemOrderKey(i);
-
-
-        car.counts[key]=
-          (car.counts[key]||0)+1;
-
-      }
-    );
-
-  }
+  function recalcCar(car){summarizePlannedCar(car)}
 
 
   function save(){
@@ -3335,13 +3294,7 @@ async function(
             car,
 
             count:
-              car.items
-                .filter(
-                  x=>
-                    itemOrderKey(x)===
-                    key
-                )
-                .length
+              car.counts[key]||0
 
           })
         )
@@ -3681,14 +3634,7 @@ async function(
 
 
     const current=
-      cars[to]
-        .items
-        .filter(
-          x=>
-            itemOrderKey(x)===
-            key
-        )
-        .length;
+      cars[to].counts[key]||0;
 
 
     if(
@@ -3886,7 +3832,7 @@ async function(
         <div class="auto-order-meta">
 
           <span class="auto-order-count">
-            ${car.items.length}件
+            ${visiblePlannedItems(car).length}件
           </span>
 
           <span class="auto-order-total">
@@ -4327,6 +4273,7 @@ async function(
 
     cars.forEach(
       (car,n)=>{
+        if(!visiblePlannedItems(car).length)return;
 
         target.appendChild(
           createCarRow(

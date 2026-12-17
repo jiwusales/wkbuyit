@@ -1,6 +1,7 @@
 (function(root){
 'use strict';
 const HOSTS=new Set(['chiikawamarket.jp','nagano-market.jp','chiikawamogumogu.shop','chiikawa-pocket-goods-store.com','shop.talking.design']);
+const PRELAUNCH_HOSTS=new Set(['chiikawamarket.jp','nagano-market.jp','chiikawa-pocket-goods-store.com']);
 const states=new WeakMap();
 function normalizeItem(item,carNumber){
  const fail=()=>{throw Error(`第 ${carNumber} 車有缺少或不支援的商品網址，請先修正後再傳送。`);};
@@ -33,33 +34,58 @@ function visibleCarItems(car,number,isHidden=()=>false){
  if(!Array.isArray(car?.items)||car.items.length>5000)throw Error(`第 ${number} 車資料無法確認。`);
  return car.items.filter(item=>!isHidden(item));
 }
-async function buildPayload(cars,{category='',tab='',isHidden,carIndexOffset=0}={}){
+function sourceHost(value){
+ try{const url=new URL(value);return url.protocol==='https:'&&!url.port&&!url.username&&!url.password?url.hostname.toLowerCase().replace(/^www\./,''):'';}catch{return '';}
+}
+function prelaunchItem(item,number,optionFor){
+ const title=String(item.japaneseName||'').trim();
+ if(!title||title.length>1000||/[\u0000-\u001f\u007f]/.test(title))throw Error(`第 ${number} 車的「${item.name||'商品'}」缺日文名，未傳送。`);
+ const candidate=String(item.variantLabel||item.orderOption||optionFor?.(item)||'').normalize('NFKC').trim().toUpperCase();
+ if(candidate&&!/^(?:XXS|XS|S|M|L|LL|[2-5]?XL|XXL|XXXL|F|FREE(?: SIZE)?)$/.test(candidate))throw Error(`第 ${number} 車的「${item.name||title}」缺可確認的款式網址，未傳送。`);
+ return {title,size:candidate,quantity:1,...(typeof item.img==='string'&&/^https?:\/\//.test(item.img)?{image:item.img.slice(0,4000)}:{})};
+}
+function prepareCar(visible,index,optionFor){
+ if(!visible.length)return [];
+ const known=new Set(visible.map(i=>sourceHost(i.url||i._siteOrigin)).filter(Boolean));
+ if(known.size!==1)throw Error(`第 ${index+1} 車無法確認同一官網，請核對商品來源後再傳送。`);
+ const [host]=known,aggregated=new Map(),optionsByURL=new Map(),byName=new Map();
+ for(const item of visible){
+  if(!String(item.url||'').trim()){
+   if(!PRELAUNCH_HOSTS.has(host))throw Error(`第 ${index+1} 車的官網不支援按日文名預登。`);
+   const named=prelaunchItem(item,index+1,optionFor);
+   const titleKey=named.title.normalize('NFKC').trim().replace(host==='chiikawamarket.jp'?/^ちいかわ\s+/:host==='nagano-market.jp'?/^ナガノキャラクターズ\s*/:/^ちいかわぽけっと\s*/,'').replace(/[\s()]/g,'').toLowerCase();
+   const key=JSON.stringify([titleKey,named.size]);
+   const existing=byName.get(key);
+   if(existing){if(++existing.quantity>999)throw Error(`第 ${index+1} 車同款商品超過 999 件，未傳送。`);}
+   else byName.set(key,named);
+   continue;
+  }
+  const normalized=normalizeItem(item,index+1);
+  if(host!==normalized.host)throw Error(`第 ${index+1} 車包含不同官網的商品，請分車後再傳送。`);
+  const existing=aggregated.get(normalized.url),option=String(item.orderOption||'');
+  if(existing&&optionsByURL.get(normalized.url)!==option)throw Error(`第 ${index+1} 車的「${normalized.title}」共用網址，但款式編號尚未載入，請重新整理清單再傳送。`);
+  optionsByURL.set(normalized.url,option);
+  if(existing){if(++existing.quantity>999)throw Error(`第 ${index+1} 車同款商品超過 999 件，未傳送。`);}
+  else aggregated.set(normalized.url,{url:normalized.url,title:normalized.title,image:normalized.image,quantity:1});
+ }
+ const result=[],name=`第${index+1}車`;
+ if(aggregated.size)result.push({host,name,items:[...aggregated.values()],index});
+ if(byName.size)result.push({host,name:name+'・日文預登',kind:'prelaunch',items:[...byName.values()],index});
+ return result;
+}
+async function buildPayload(cars,{category='',tab='',isHidden,carIndexOffset=0,optionFor}={}){
  if(!Number.isInteger(carIndexOffset)||carIndexOffset<0||carIndexOffset>999)throw Error('車次無法確認，請重新整理後再試。');
  if(!Array.isArray(cars)||cars.length>1000||cars.length+carIndexOffset>1000)throw Error('排車資料無法確認，請重新整理後再試。');
- // Capture all visible cards before the first await, so a later drag cannot mix snapshots.
- const prepared=[];
- cars.forEach((car,relativeIndex)=>{
+ const prepared=cars.flatMap((car,relativeIndex)=>{
   const index=relativeIndex+carIndexOffset;
-  const visible=visibleCarItems(car,index+1,isHidden);if(!visible.length)return;
-  const aggregated=new Map(),optionsByURL=new Map();let host='';
-  visible.forEach(item=>{
-   const normalized=normalizeItem(item,index+1);
-   if(host&&host!==normalized.host)throw Error(`第 ${index+1} 車包含不同官網的商品，請分車後再傳送。`);
-   host=normalized.host;
-   const existing=aggregated.get(normalized.url);
-   const option=String(item.orderOption||'');
-   if(existing&&optionsByURL.get(normalized.url)!==option){
-    throw Error(`第 ${index+1} 車的「${normalized.title}」共用網址，但款式編號尚未載入，請重新整理清單再傳送。`);
-   }
-   optionsByURL.set(normalized.url,option);
-   if(existing){existing.quantity++;if(existing.quantity>999)throw Error(`第 ${index+1} 車同款商品超過 999 件，未傳送。`);}
-   else aggregated.set(normalized.url,{url:normalized.url,title:normalized.title,image:normalized.image,quantity:1});
-  });
-  const items=[...aggregated.values()];
-  prepared.push({host,name:`第${index+1}車`,items,index});
+  return prepareCar(visibleCarItems(car,index+1,isHidden),index,optionFor);
  });
  if(!prepared.length)throw Error('目前沒有可傳送的排車商品。');
- const batches=await Promise.all(prepared.map(async({index,...batch})=>({...batch,sourceKey:'helper-plan:'+await digest(JSON.stringify([String(tab),String(category),index,batch.host,batch.items.map(item=>[item.url,item.quantity])]))})));
+ if(prepared.length>1000)throw Error('排車清單過多，請分開傳送。');
+ const batches=await Promise.all(prepared.map(async({index,...batch})=>{
+  const identity=batch.kind==='prelaunch'?[String(tab),String(category),index,batch.host,'prelaunch',batch.items.map(({title,size,quantity})=>[title,size,quantity])]:[String(tab),String(category),index,batch.host,batch.items.map(item=>[item.url,item.quantity])];
+  return {...batch,sourceKey:'helper-plan:'+await digest(JSON.stringify(identity))};
+ }));
  return {format:'jiwu-quick-batches',version:1,batches};
 }
 function sendPayload(payload,{window:win=root,timeoutMs=15000}={}){
@@ -88,7 +114,7 @@ function mount(target,getCars,options={}){
  if(!state){
   const panel=document.createElement('div');panel.className='plan-extension-transfer';
   const repack=document.createElement('button');repack.type='button';repack.textContent='依品項重排';repack.className='plan-repack';
-  const note=document.createElement('p');note.textContent='所有來源都可排車。支援的官網可把整車傳到目前 Chrome 設定檔。';
+  const note=document.createElement('p');note.textContent='有網址照常匯入。支援的官網，缺網址的商品會用日文名另存預登清單。';
   const status=document.createElement('div');status.setAttribute('role','status');status.setAttribute('aria-live','polite');panel.append(repack,note,status);
   state={panel,repack,status,getCars,options};states.set(target,state);
   repack.onclick=()=>{if(typeof state.options.repack!=='function')return;state.options.repack();status.textContent='已依品項重排，不以金額拆車；每款限購數量維持原設定。';};
@@ -107,25 +133,27 @@ function mountCar(numberColumn,getCar,options={}){
   button.onclick=async()=>{
    if(state.busy)return;state.busy=true;button.disabled=true;status.textContent='傳送中…';
    status.removeAttribute('title');
+   let named=false;
    try{
     const options={...state.options,carIndexOffset:state.options.carIndex};
     const payload=await buildPayload([state.getCar()],options);
+    named=payload.batches.some(batch=>batch.kind==='prelaunch');
     const result=await sendPayload(payload);
-    status.textContent=Number(result.added)>0?'已匯入':'已在清單';
+    if(named&&!result.prelaunchSupported)throw Error('請重新載入新版 Chrome 外掛，再整理頁面傳送。');
+    status.textContent=Number(result.added)>0?(named?'含日文預登':'已匯入'):'已在清單';
     status.title=`第 ${options.carIndexOffset+1} 車：已匯入 ${Number(result.added)||0} 車，略過 ${Number(result.skipped)||0} 車重複清單。`;
-   }catch(error){status.textContent=error.message||'傳送失敗，請重試。';status.title=status.textContent;}
+   }catch(error){status.textContent=named&&/資料不正確，未匯入任何清單/.test(error.message||'')?'請重新載入新版 Chrome 外掛再傳送。':error.message||'傳送失敗，請重試。';status.title=status.textContent;}
    finally{state.busy=false;button.disabled=false;}
   };
  }else{state.getCar=getCar;state.options=options;}
  const carNumber=Number(options.carIndex)+1;
- let transferable=false;
+ let transferable=false,reason='',hasNames=false;
  try{
-  const items=visibleCarItems(getCar(),carNumber,options.isHidden);
-  const hosts=new Set(items.map(item=>normalizeItem(item,carNumber).host));
-  transferable=hosts.size===1;
- }catch{}
+  const prepared=prepareCar(visibleCarItems(getCar(),carNumber,options.isHidden),carNumber-1,options.optionFor);
+  transferable=prepared.length>0;hasNames=prepared.some(batch=>batch.kind==='prelaunch');
+ }catch(error){reason=error.message;}
  state.button.disabled=state.busy||!transferable;
- state.button.title=transferable?`只傳送第 ${carNumber} 車到目前 Chrome 設定檔，不會加購或啟動`:'傳送限外掛支援的同一官網商品；不影響排車';
+ state.button.title=transferable?(hasNames?'缺網址商品將依日文名預登，不會自動加入購物車':`只傳送第 ${carNumber} 車到目前 Chrome 設定檔，不會加購或啟動`):reason||'沒有可傳送商品';
  state.button.textContent=transferable?'傳送':'不支援傳送';
  numberColumn.appendChild(state.panel);return state.panel;
 }

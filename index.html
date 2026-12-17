@@ -183,7 +183,7 @@ body.latest-tab .nav-bar a{padding:5px 3px}
 <button class="btn-checkout" id="send-btn" onclick="handleFinalCheckout()">匯入官網購物車</button>
 </div></div>
 
-<script src="planned-cars-transfer.js?v=20261218-all-sites-planning"></script>
+<script src="planned-cars-transfer.js?v=20261218-prelaunch-names"></script>
 <script src="helper-images.js"></script>
 
 <script>
@@ -557,6 +557,7 @@ async function getSheet(sheet,force=false){
     type:findCol(L,["種類","類型"]),
     format:findCol(L,["格式"]),
     name:findCol(L,["名稱","商品名稱","品名"]),
+    japaneseName:findCols(L,["日文名","日韓名","日文名稱","日本語名","商品原名","原文名"]),
     originalPrice:findCol(L,["原價","商品原價","日幣原價"]),
     salePrice:findCol(L,["售價"]),
     stock:findCol(L,["庫存"]),
@@ -578,6 +579,7 @@ async function getSheet(sheet,force=false){
     type:getV(r,C.type),
     format:getV(r,C.format),
     name:getV(r,C.name),
+    japaneseName:getAnyV(r,C.japaneseName),
     originalPrice:getV(r,C.originalPrice),
     salePrice:getV(r,C.salePrice),
     colStock:getV(r,C.stock),
@@ -735,6 +737,7 @@ function mergeStock(item,stock){
     role:item.role||s?.role||"",
     type:item.type||s?.type||"",
     img:productImage(item,stock,s),
+    japaneseName:item.japaneseName||s?.japaneseName||"",
     url:item.url||s?.url||"",
     sn:hasSn(item)?String(item.sn).trim():(s?.sn??""),
     originalPrice:s?.originalPrice||item.originalPrice||""
@@ -745,6 +748,7 @@ function mergeLatestPrice(item,latest,s=findStock(item,latest,true)){
   return{
     ...item,
     img:productImage(item,latest,s),
+    japaneseName:item.japaneseName||s?.japaneseName||"",
     sn:hasSn(item)?String(item.sn).trim():(s?.sn??""),
     url:item.url||s?.url||"",
     originalPrice:s?.originalPrice||item.originalPrice||""
@@ -883,17 +887,6 @@ async function switchTab(key){
       }
       rows=rows.map(i=>i.img&&i.originalPrice&&i.url?i:mergeStock(i,stock));
 
-      const groupSites=new Map();
-      rows.forEach(i=>{
-        const o=originOf(i.url),group=norm(i.group);
-        if(!group||!o)return;
-        if(!groupSites.has(group))groupSites.set(group,new Set());
-        groupSites.get(group).add(o);
-      });
-      rows=rows.map(i=>{
-        const sources=groupSites.get(norm(i.group));
-        return {...i,_siteOrigin:originOf(i.url)||(sources?.size===1?[...sources][0]:"")};
-      });
     }else if(key==="latest"||key==="reminder"){
       stock=await getSheet("商品庫存",true);
       const latest=helperLaunchCatalog(await getSheet("最新開團",true));
@@ -921,6 +914,17 @@ async function switchTab(key){
     if(ticket!==helperLoadTicket||!helperAuthenticated)return;
 
     if(['pending','latest','reminder'].includes(key)){
+      const groupSites=new Map();
+      for(const item of rows){
+        const origin=originOf(item.url),group=norm(item.group);
+        if(!origin||!group)continue;
+        if(!groupSites.has(group))groupSites.set(group,new Set());
+        groupSites.get(group).add(origin);
+      }
+      rows=rows.map(item=>{
+        const sites=groupSites.get(norm(item.group));
+        return {...item,_siteOrigin:originOf(item.url)||(sites?.size===1?[...sites][0]:"")};
+      });
       rows=await helperResolveLaunchOptions(rows);
       if(ticket!==helperLoadTicket||!helperAuthenticated)return;
     }
@@ -4187,7 +4191,7 @@ async function(
 
 
     paintCarShipping(row.querySelector(".auto-order-status"),car);
-    globalThis.JiwuPlannedCarsTransfer?.mountCar(row.querySelector('.auto-order-no'),()=>cars[n],{category,tab:currentTab,carIndex:n,isHidden:isItemHidden});
+    globalThis.JiwuPlannedCarsTransfer?.mountCar(row.querySelector('.auto-order-no'),()=>cars[n],{category,tab:currentTab,carIndex:n,isHidden:isItemHidden,optionFor:helperOrderOption});
 
     return row;
 

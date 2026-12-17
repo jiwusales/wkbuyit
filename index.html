@@ -183,7 +183,7 @@ body.latest-tab .nav-bar a{padding:5px 3px}
 <button class="btn-checkout" id="send-btn" onclick="handleFinalCheckout()">匯入官網購物車</button>
 </div></div>
 
-<script src="planned-cars-transfer.js?v=20261127-order-options"></script>
+<script src="planned-cars-transfer.js?v=20261218-all-sites-planning"></script>
 <script src="helper-images.js"></script>
 
 <script>
@@ -861,7 +861,14 @@ async function switchTab(key){
     let rows=await getSheet(TABS[key].sheet,true),stock;
     // 待訂資料已依線上銷售的未訂購狀態篩選，不再用歷史訂購數量重複扣除。
     orderedCounts={};
-    void loadShippingSettings().then(()=>{if(ticket===helperLoadTicket)updateCartUI();});
+    void loadShippingSettings().then(()=>{
+      if(ticket!==helperLoadTicket)return;
+      updateCartUI();
+      document.querySelectorAll(".auto-order-status").forEach(node=>{
+        const car=planCarByShippingBadge.get(node);
+        if(car)paintCarShipping(node,car);
+      });
+    });
 
     if(key==="pending"){
       stock=await getSheet("商品庫存",true);
@@ -876,15 +883,17 @@ async function switchTab(key){
       }
       rows=rows.map(i=>i.img&&i.originalPrice&&i.url?i:mergeStock(i,stock));
 
-      const groupSite={};
+      const groupSites=new Map();
       rows.forEach(i=>{
-        const o=originOf(i.url);
-        if(i.group&&ALLOWED.includes(o))groupSite[norm(i.group)]=o;
+        const o=originOf(i.url),group=norm(i.group);
+        if(!group||!o)return;
+        if(!groupSites.has(group))groupSites.set(group,new Set());
+        groupSites.get(group).add(o);
       });
-
-      rows=rows
-        .filter(i=>ALLOWED.includes(originOf(i.url))||(i.group&&groupSite[norm(i.group)]))
-        .map(i=>({...i,_siteOrigin:originOf(i.url)||groupSite[norm(i.group)]||""}));
+      rows=rows.map(i=>{
+        const sources=groupSites.get(norm(i.group));
+        return {...i,_siteOrigin:originOf(i.url)||(sources?.size===1?[...sources][0]:"")};
+      });
     }else if(key==="latest"||key==="reminder"){
       stock=await getSheet("商品庫存",true);
       const latest=helperLaunchCatalog(await getSheet("最新開團",true));
@@ -970,11 +979,28 @@ selectedTypes=selectedTypes.includes(t)?selectedTypes.filter(x=>x!==t):[...selec
 renderFilters();renderItems();
 }
 
-const ORDER_TARGET=11000;
-
-function isAutoOrderItem(i){return ALLOWED.includes(originOf(i.url))}
-function isTmall(i){return /天貓/.test(String(i.name||""))}
-function planGroup(items){return ["pending","latest","reminder"].includes(currentTab)&&items.some(i=>isAutoOrderItem(i)&&!isTmall(i))}
+// Planning is independent of the extension's supported checkout sites.
+function planGroup(items){return ["pending","latest","reminder"].includes(currentTab)&&items.length>0}
+const planCarByShippingBadge=new WeakMap();
+function paintCarShipping(node,car){
+  const {text,ok}=carShippingStatus(car);
+  planCarByShippingBadge.set(node,car);
+  node.textContent=text;
+  node.classList.toggle("auto-order-ok",ok);
+  node.classList.toggle("auto-order-warn",!ok);
+}
+function carShippingStatus(car){
+  const sites=new Set(car.items.map(i=>hostKey(originOf(i.url)||i._siteOrigin||"")));
+  if(sites.size>1)return {text:"各網站運費分開計算",ok:false};
+  const host=[...sites][0];
+  const cfg=host?shippingSettings[host]:null;
+  const target=cfg?yen(cfg.free):host===hostKey(SITES.chiikawa)?11000:0;
+  if(!car.items.length)return {text:"",ok:false};
+  if(!target)return {text:/^x$/i.test(String(cfg?.free||"").trim())?"不適用免運":"未設定免運門檻",ok:false};
+  if(car.total>=target)return {text:"✓ 已達免運",ok:true};
+  if(car.items.some(i=>!yen(i.originalPrice)))return {text:"有商品無原價，免運未確認",ok:false};
+  return {text:`免運差 ¥${fmt(target-car.total)}`,ok:false};
+}
 function itemOrderKey(i){
   const key=helperSkuKey(i.sn)||norm(`${i.name}|${i.role}`);
   return i.orderOption?JSON.stringify([key,i.orderOption]):key;
@@ -994,7 +1020,7 @@ function itemCartLimit(item,limit){
 // Different products share the first eligible car; only per-item limits create more cars.
 function makeOrderPlan(items,dollLimit){
 const cars=[];
-items.filter(i=>!isTmall(i)).forEach(item=>{
+items.forEach(item=>{
 const key=itemOrderKey(item),limit=itemCartLimit(item,dollLimit);
 let car=cars.find(car=>(car.counts[key]||0)<limit);
 if(!car){car={items:[],total:0,counts:{}};cars.push(car);}
@@ -1023,12 +1049,12 @@ c.items.forEach(i=>{const k=itemOrderKey(i);c.counts[k]=(c.counts[k]||0)+1});
 
 function updateRow(n){
 const row=target.querySelector(`.auto-order-row[data-car="${n}"]`);if(!row)return;
-const c=cars[n],ok=c.total>=ORDER_TARGET;
+const c=cars[n],{ok,text}=carShippingStatus(c);
 row.querySelector(".auto-order-count").textContent=`${c.items.length}件`;
 row.querySelector(".auto-order-total").textContent=`¥${fmt(c.total)}`;
 const st=row.querySelector(".auto-order-status");
 st.className=`auto-order-status ${ok?"auto-order-ok":"auto-order-warn"}`;
-st.textContent=ok?"✓ 已達免運":`免運差 ¥${fmt(ORDER_TARGET-c.total)}`;
+st.textContent=text;
 }
 
 function makeDraggable(el,item,carIndex){
@@ -1052,8 +1078,8 @@ cars.forEach((c,n)=>{
 const row=document.createElement("div");
 row.className="auto-order-row";
 row.dataset.car=n;
-const ok=c.total>=ORDER_TARGET;
-row.innerHTML=`<div class="auto-order-no">${n+1}</div><div class="auto-order-main"><div class="auto-order-meta"><span class="auto-order-count">${c.items.length}件</span><span class="auto-order-total">¥${fmt(c.total)}</span><span class="auto-order-status ${ok?"auto-order-ok":"auto-order-warn"}">${ok?"✓ 已達免運":`免運差 ¥${fmt(ORDER_TARGET-c.total)}`}</span></div><div class="auto-order-grid" data-car="${n}"></div></div><button class="auto-order-add">＋</button>`;
+const {ok,text}=carShippingStatus(c);
+row.innerHTML=`<div class="auto-order-no">${n+1}</div><div class="auto-order-main"><div class="auto-order-meta"><span class="auto-order-count">${c.items.length}件</span><span class="auto-order-total">¥${fmt(c.total)}</span><span class="auto-order-status ${ok?"auto-order-ok":"auto-order-warn"}">${text}</span></div><div class="auto-order-grid" data-car="${n}"></div></div><button class="auto-order-add">＋</button>`;
 const grid=row.querySelector(".auto-order-grid");
 
 c.items.forEach(i=>{
@@ -1188,11 +1214,11 @@ function renderItems(){
           plan.className="auto-order-wrap";
           box.appendChild(plan);
 
-          const planItems=a.filter(i=>!isTmall(i)&&!(statusMap.get(i)||""));
-          const excludedItems=a.filter(i=>isTmall(i)||(statusMap.get(i)||""));
+          const planItems=a.filter(i=>!(statusMap.get(i)||""));
+          const excludedItems=a.filter(i=>statusMap.get(i));
 
           // 還原舊排單時保留缺貨商品；新商品仍只從 planItems 補入。
-          renderOrderPlan(plan,planItems,orderLimits[c],card,a.filter(i=>!isTmall(i)));
+          renderOrderPlan(plan,planItems,orderLimits[c],card,a);
           if(excludedItems.length)grid(excludedItems);
           return;
         }
@@ -3845,11 +3871,6 @@ async function(
       n;
 
 
-    const ok=
-      car.total>=
-      ORDER_TARGET;
-
-
     row.innerHTML=`
 
       <div class="auto-order-no">
@@ -3868,23 +3889,7 @@ async function(
             ¥${fmt(car.total)}
           </span>
 
-          <span
-            class="auto-order-status ${
-              ok
-                ?"auto-order-ok"
-                :"auto-order-warn"
-            }">
-
-            ${
-              ok
-                ?"✓ 已達免運"
-                :`免運差 ¥${fmt(
-                    ORDER_TARGET-
-                    car.total
-                  )}`
-            }
-
-          </span>
+          <span class="auto-order-status"></span>
 
         </div>
 
@@ -4181,6 +4186,7 @@ async function(
           );
 
 
+    paintCarShipping(row.querySelector(".auto-order-status"),car);
     globalThis.JiwuPlannedCarsTransfer?.mountCar(row.querySelector('.auto-order-no'),()=>cars[n],{category,tab:currentTab,carIndex:n,isHidden:isItemHidden});
 
     return row;

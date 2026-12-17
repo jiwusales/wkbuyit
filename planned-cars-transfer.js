@@ -88,7 +88,7 @@ function mount(target,getCars,options={}){
  if(!state){
   const panel=document.createElement('div');panel.className='plan-extension-transfer';
   const repack=document.createElement('button');repack.type='button';repack.textContent='依品項重排';repack.className='plan-repack';
-  const note=document.createElement('p');note.textContent='不同品項優先放同車。每車編號下方可單獨傳送到目前 Chrome 設定檔。';
+  const note=document.createElement('p');note.textContent='所有來源都可排車。支援的官網可把整車傳到目前 Chrome 設定檔。';
   const status=document.createElement('div');status.setAttribute('role','status');status.setAttribute('aria-live','polite');panel.append(repack,note,status);
   state={panel,repack,status,getCars,options};states.set(target,state);
   repack.onclick=()=>{if(typeof state.options.repack!=='function')return;state.options.repack();status.textContent='已依品項重排，不以金額拆車；每款限購數量維持原設定。';};
@@ -117,7 +117,16 @@ function mountCar(numberColumn,getCar,options={}){
    finally{state.busy=false;button.disabled=false;}
   };
  }else{state.getCar=getCar;state.options=options;}
- state.button.title=`只傳送第 ${Number(options.carIndex)+1} 車到目前 Chrome 設定檔，不會加購或啟動`;
+ const carNumber=Number(options.carIndex)+1;
+ let transferable=false;
+ try{
+  const items=visibleCarItems(getCar(),carNumber,options.isHidden);
+  const hosts=new Set(items.map(item=>normalizeItem(item,carNumber).host));
+  transferable=hosts.size===1;
+ }catch{}
+ state.button.disabled=state.busy||!transferable;
+ state.button.title=transferable?`只傳送第 ${carNumber} 車到目前 Chrome 設定檔，不會加購或啟動`:'傳送限外掛支援的同一官網商品；不影響排車';
+ state.button.textContent=transferable?'傳送':'不支援傳送';
  numberColumn.appendChild(state.panel);return state.panel;
 }
 const api={buildPayload,sendPayload,mount,mountCar};

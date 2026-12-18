@@ -1,6 +1,6 @@
 (function(root){
 'use strict';
-const HOSTS=new Set(['chiikawamarket.jp','nagano-market.jp','chiikawamogumogu.shop','chiikawa-pocket-goods-store.com','shop.talking.design']);
+const HOSTS=new Set(['chiikawamarket.jp','nagano-market.jp','chiikawamogumogu.shop','chiikawa-pocket-goods-store.com','shop.talking.design','wbtiger-toraebistore.jp','lilalamode-store.jp','pokemoncenter-online.com']);
 const PRELAUNCH_HOSTS=new Set(['chiikawamarket.jp','nagano-market.jp','chiikawa-pocket-goods-store.com']);
 const states=new WeakMap();
 const mixedAvailable=()=>root.document?.documentElement?.getAttribute('data-jiwu-mixed-cars')==='1';
@@ -9,7 +9,12 @@ function normalizeItem(item,carNumber){
  if(!item||typeof item.url!=='string'||item.url.length>4000)fail();
  let url;try{url=new URL(item.url);}catch{fail();}
  const host=url.hostname.toLowerCase().replace(/^www\./,''),match=url.pathname.match(/\/products\/([^/]+)\/?$/);
- if(url.protocol!=='https:'||url.port||url.username||url.password||!HOSTS.has(host)||!match)fail();
+ if(url.protocol!=='https:'||url.port||url.username||url.password||!HOSTS.has(host))fail();
+ if(host==='pokemoncenter-online.com'){
+  if(url.hostname!=='www.pokemoncenter-online.com'||!/^\/[0-9]{10,18}(?:-[A-Za-z0-9_-]{1,32})?\.html$/.test(url.pathname))fail();
+  return {host,url:url.origin+url.pathname,title:String(item.name||item.title||'').slice(0,1000),image:typeof item.img==='string'&&/^https?:\/\//.test(item.img)?item.img.slice(0,4000):''};
+ }
+ if(!match)fail();
  const selected=String(item.variantId??'');
  if(selected&&!/^\d+$/.test(selected))throw Error(`第 ${carNumber} 車的商品尺寸無法確認，請重新選擇。`);
  const variant=selected||url.searchParams.get('variant');url.hostname=host;url.pathname='/products/'+match[1];url.search='';url.hash='';if(variant)url.searchParams.set('variant',variant);
@@ -48,7 +53,7 @@ function prelaunchItem(item,number,optionFor){
  const title=String(item.japaneseName||'').trim();
  if(!title||title.length>1000||/[\u0000-\u001f\u007f]/.test(title))throw Error(`第 ${number} 車的「${item.name||'商品'}」缺日文名，未傳送。`);
  const candidate=String(item.variantLabel||item.orderOption||optionFor?.(item)||'').normalize('NFKC').trim().toUpperCase().replace(/^(XXS|XS|S|M|L|LL|[2-5]?XL|XXL|XXXL|F|FREE)サイズ$/,'$1');
- if(candidate&&!/^(?:XXS|XS|S|M|L|LL|[2-5]?XL|XXL|XXXL|F|FREE(?: SIZE)?)$/.test(candidate))throw Error(`第 ${number} 車的「${item.name||title}」缺可確認的款式網址，未傳送。`);
+ if(candidate.length>100||/[\u0000-\u001f\u007f]/.test(candidate))throw Error(`第 ${number} 車的「${item.name||title}」缺可確認的款式網址，未傳送。`);
  return {title,size:candidate,quantity:1,...(typeof item.img==='string'&&/^https?:\/\//.test(item.img)?{image:item.img.slice(0,4000)}:{})};
 }
 function prepareCar(visible,index,optionFor,mixedSupported){
@@ -84,7 +89,7 @@ function prepareCar(visible,index,optionFor,mixedSupported){
   }
  }
  const result=[],name=`第${index+1}車`;
- if(mixedSupported&&aggregated.size&&byName.size)return [{host,name,kind:'prelaunch',items:ordered,index}];
+ if(host==='pokemoncenter-online.com'||mixedSupported&&aggregated.size&&byName.size)return [{host,name,kind:'prelaunch',items:ordered,index}];
  if(aggregated.size)result.push({host,name,items:[...aggregated.values()],index});
  if(byName.size)result.push({host,name:name+'・日文預登',kind:'prelaunch',items:[...byName.values()],index});
  return result;

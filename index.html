@@ -183,7 +183,7 @@ body.latest-tab .nav-bar a{padding:5px 3px}
 <button class="btn-checkout" id="send-btn" onclick="handleFinalCheckout()">匯入官網購物車</button>
 </div></div>
 
-<script src="planned-cars-transfer.js?v=20261218-announcement-hidden"></script>
+<script src="planned-cars-transfer.js?v=20261218-mixed-1"></script>
 <script src="helper-images.js"></script>
 
 <script>
@@ -886,7 +886,7 @@ async function switchTab(key){
 
       rows=rows
         .filter(i=>i.name&&i.status==="未訂購"&&!isRestockRegistration(i)&&MAIN_GROUPS.includes(i.group));
-      if(rows.some(i=>!i.img||!i.originalPrice||!i.url)){
+      if(rows.some(i=>!i.img||!i.originalPrice||!i.url||(!i.japaneseName&&planningShopOrigin(i.url)!==originOf(i.url)))){
         try{
           const latest=helperLaunchCatalog(await getSheet("最新開團",true));
           rows=rows.map(i=>helperMergeLaunchProduct(i,latest));

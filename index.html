@@ -465,7 +465,8 @@ function planningShopOrigin(url){
   if(["nagano-info.jp","chiikawa-info.jp"].includes(hostKey(origin))){
     return hostKey(origin)==="nagano-info.jp"?SITES.nagano:SITES.chiikawa;
   }
-  return origin;
+  const canonical=origin.replace(/^https:\/\/www\./,"https://");
+  return ALLOWED.includes(canonical)?canonical:origin;
 }
 function siteName(o){return o===SITES.chiikawa?"ちいかわ":o===SITES.nagano?"ナガノ":o===SITES.mogu?"もぐもぐ本舖":o===SITES.pocket?"ちいかわポケット":o===SITES.talking?"Talking":hostKey(o)||"未知官網"}
 function yen(v){const n=Number(String(v||"").replace(/[^\d.-]/g,""));return Number.isFinite(n)?n:0}
@@ -886,7 +887,7 @@ async function switchTab(key){
 
       rows=rows
         .filter(i=>i.name&&i.status==="未訂購"&&!isRestockRegistration(i)&&MAIN_GROUPS.includes(i.group));
-      if(rows.some(i=>!i.img||!i.originalPrice||!i.url||(!i.japaneseName&&planningShopOrigin(i.url)!==originOf(i.url)))){
+      if(rows.some(i=>!i.img||!i.originalPrice||!i.url||(!i.japaneseName&&["nagano-info.jp","chiikawa-info.jp"].includes(hostKey(i.url))))){
         try{
           const latest=helperLaunchCatalog(await getSheet("最新開團",true));
           rows=rows.map(i=>helperMergeLaunchProduct(i,latest));

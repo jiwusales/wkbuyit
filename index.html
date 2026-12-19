@@ -1068,8 +1068,13 @@ function carShippingStatus(car){
   return {text:`免運差 ¥${fmt(target-car.total)}`,ok:false};
 }
 function itemOrderKey(i){
-  const key=helperSkuKey(i.sn)||norm(`${i.name}|${i.role}`);
-  return i.orderOption?JSON.stringify([key,i.orderOption]):key;
+  const pocket=(planningShopOrigin(i.url)||i._siteOrigin)===SITES.pocket;
+  // 同款的角色可能已寫在品名，也可能另有一欄；分車不可因此算成兩款。
+  const key=helperSkuKey(i.sn)||(pocket
+    ?JSON.stringify([SITES.pocket,norm(i.group),norm(productText(i)).normalize("NFKC")])
+    :norm(`${i.name}|${i.role}`));
+  const option=i.orderOption||(pocket?helperOrderOption(i):"");
+  return option?JSON.stringify([key,option]):key;
 }
 function isLimitedDoll(i){
 const n=norm(i.name);

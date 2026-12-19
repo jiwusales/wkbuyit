@@ -493,6 +493,13 @@ function planningShopOrigin(url){
   const canonical=origin.replace(/^https:\/\/www\./,"https://");
   return ALLOWED.includes(canonical)?canonical:origin;
 }
+function helperPocketOrigin(item){
+  if(String(item.url||"").trim())return "";
+  const group=String(item.group||"").normalize("NFKC").trim().replace(/^(?:20\d{2}[-/.])?\d{2}(?:[-/.])?\d{2}[\s　:：-]*/,"");
+  const japanese=String(item.japaneseName||"").normalize("NFKC").trim();
+  return /^(?:吉伊手遊|手遊官網|ちいかわぽけっと|ちいかわポケット)/.test(group)||
+    /^(?:【[^】]+】\s*)?(?:ちいかわぽけっと|ちいかわポケット)(?:[\s・]|$)/.test(japanese)?SITES.pocket:"";
+}
 function siteName(o){return o===SITES.chiikawa?"ちいかわ":o===SITES.nagano?"ナガノ":o===SITES.mogu?"もぐもぐ本舖":o===SITES.pocket?"ちいかわポケット":o===SITES.talking?"Talking":hostKey(o)||"未知官網"}
 function yen(v){const n=Number(String(v||"").replace(/[^\d.-]/g,""));return Number.isFinite(n)?n:0}
 function fmt(n){return Math.round(n).toLocaleString("ja-JP")}
@@ -964,7 +971,11 @@ async function switchTab(key){
       }
       rows=rows.map(item=>{
         const sites=groupSites.get(norm(item.group)),names=knownJapanese.get(exactKey(item));
-        return {...item,japaneseName:item.japaneseName||(names?.size===1?[...names][0]:""),_siteOrigin:planningShopOrigin(item.url)||(sites?.size===1?[...sites][0]:"")};
+        const japaneseName=item.japaneseName||(names?.size===1?[...names][0]:"");
+        const pocket=helperPocketOrigin({...item,japaneseName});
+        const knownOrigin=sites?.size===1?[...sites][0]:"";
+        const fallback=pocket?(sites?.size&&knownOrigin!==pocket?"":pocket):knownOrigin;
+        return {...item,japaneseName,_siteOrigin:planningShopOrigin(item.url)||fallback};
       });
       rows=await helperResolveLaunchOptions(rows);
       if(ticket!==helperLoadTicket||!helperAuthenticated)return;
@@ -1300,7 +1311,9 @@ function createCard(item,status=""){
 
   let miss="";
   if(rem&&noUrl){
-    miss='<div style="font-size:9px;color:#e66;margin-bottom:5px">缺商品網址</div>';
+    miss=item._siteOrigin===SITES.pocket&&item.japaneseName
+      ?'<div style="font-size:9px;color:#777;margin-bottom:5px">依日文名傳送</div>'
+      :'<div style="font-size:9px;color:#e66;margin-bottom:5px">缺商品網址</div>';
   }
 
   const warn=normalTab()&&item.colStock==="1";

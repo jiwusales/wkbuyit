@@ -206,7 +206,32 @@ let helperAuthenticated=false,helperStarted=false,helperWriteRunning=false,helpe
 const helperTableCache=new Map(),helperPlanSnapshots=new Map(),helperWriteJobs=[],helperProgressJobs=new Map(),helperTableReads=new Map();
 let helperInitialSnapshot=null,helperInitFlight=null;
 try{for(const job of JSON.parse(localStorage.getItem(HELPER_PENDING_KEY)||'[]'))if(['helperSavePlan','helperDeletePlan'].includes(job.action)&&job.params?.requestId)helperWriteJobs.push({...job,waiters:[]});}catch{}
-function helperToken(){try{return localStorage.getItem(HELPER_TRUST_KEY)||sessionStorage.getItem(HELPER_AUTH_KEY)||'';}catch{return '';}}
+let helperMemoryToken='',helperRejectedToken='';
+function helperStorageRead(area,key){try{return window[area].getItem(key)||'';}catch{return '';}}
+function helperStorageWrite(area,key,value){try{window[area].setItem(key,value);return true;}catch{return false;}}
+function helperStorageRemove(area,key){try{window[area].removeItem(key);}catch{}}
+function helperToken(){
+ return [helperMemoryToken,helperStorageRead('sessionStorage',HELPER_AUTH_KEY),helperStorageRead('localStorage',HELPER_TRUST_KEY)].find(value=>value&&value!==helperRejectedToken)||'';
+}
+function helperRememberToken(value,trusted,shared=false){
+ if(typeof value!=='string'||!value)throw Error('後台未回傳登入憑證');
+ if(shared&&value===helperRejectedToken)return;
+ helperRejectedToken='';helperMemoryToken='';
+ if(trusted&&helperStorageWrite('localStorage',HELPER_TRUST_KEY,value)){
+  helperStorageRemove('sessionStorage',HELPER_AUTH_KEY);return;
+ }
+ if(helperStorageWrite('sessionStorage',HELPER_AUTH_KEY,value)){
+  if(!trusted&&!shared)helperStorageRemove('localStorage',HELPER_TRUST_KEY);
+  return;
+ }
+ helperMemoryToken=value;
+}
+function helperForgetToken(value){
+ helperRejectedToken=value;
+ if(helperMemoryToken===value)helperMemoryToken='';
+ if(helperStorageRead('sessionStorage',HELPER_AUTH_KEY)===value)helperStorageRemove('sessionStorage',HELPER_AUTH_KEY);
+ if(helperStorageRead('localStorage',HELPER_TRUST_KEY)===value)helperStorageRemove('localStorage',HELPER_TRUST_KEY);
+}
 function helperPersistWrites(){try{localStorage.setItem(HELPER_PENDING_KEY,JSON.stringify(helperWriteJobs.map(({action,params,createdAt})=>({action,params,createdAt}))));}catch(error){console.warn('待儲存資料保留於目前頁面',error);}}
 function helperShowLogin(message=''){
  helperAuthenticated=false;helperStarted=false;helperLoadTicket++;const overlay=document.getElementById('helper-login');if(overlay)overlay.hidden=false;
@@ -218,7 +243,7 @@ async function helperRequest(action,params={}){
  try{
   const response=await fetch(HELPER_API,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...params,action,...(action==='helperSnapshot'&&typeof currentTab==='string'&&['pending','latest','reminder'].includes(currentTab)?{helperView:'pending'}:{}),...(token?{token}:{}),requestId:params.requestId||crypto.randomUUID()}),signal:controller.signal});
   const data=await response.json();if(!response.ok||data.ok===false){
-   if(data.error==='登入已失效，請重新登入'&&token===helperToken()){sessionStorage.removeItem(HELPER_AUTH_KEY);localStorage.removeItem(HELPER_TRUST_KEY);helperShowLogin(data.error);}
+   if(data.error==='登入已失效，請重新登入'&&token===helperToken()){helperForgetToken(token);helperShowLogin(data.error);}
    throw Error(data.error||'資料儲存失敗');
   }
   return data;
@@ -281,7 +306,7 @@ function helperRemoveSubmittedCart(submitted){
 async function helperLogin(event){
  event.preventDefault();const form=event.currentTarget,input=form.elements.password,button=form.querySelector('button'),error=document.getElementById('helper-login-error');button.disabled=true;error.textContent='驗證中…';
  try{const trusted=form.elements.trusted.checked,result=await helperRequest('authLogin',{password:input.value,trusted});
-  if(trusted){localStorage.setItem(HELPER_TRUST_KEY,result.token);sessionStorage.removeItem(HELPER_AUTH_KEY);}else{sessionStorage.setItem(HELPER_AUTH_KEY,result.token);localStorage.removeItem(HELPER_TRUST_KEY);}
+  helperRememberToken(result.token,trusted);
   input.value='';helperAuthenticated=true;document.getElementById('helper-login').hidden=true;await helperStart();
  }catch(failure){error.textContent=failure.message;}finally{button.disabled=false;}
 }
@@ -325,8 +350,8 @@ const MAIN_GROUPS=["ナガノ","ちいかわ","人魚島","ちいかわ樂園"];
 const HIDE_ROLES=["其他角色","綜合角色","全角色","三小隻","水族","食物","動物"];
 const TABS={pending:{label:"待訂購區",sheet:"線上銷售"},latest:{label:"開團待訂區",sheet:"線上銷售"},reminder:{label:"尚未訂購提醒區",sheet:"線上銷售"},chiikawa:{label:"ちいかわ",sheet:"商品庫存"},nagano:{label:"ナガノ",sheet:"商品庫存"},mogu:{label:"もぐもぐ本舖",sheet:"商品庫存"}};
 
-let savedTab=localStorage.getItem("jiwu_helper_tab");
-let currentTab=TABS[savedTab]?savedTab:"pending",allItems=[],allCategories=[],allTypes=[],selectedTypes=[],selectedRole=null,orderedCounts={},soldOutCounts={},cart=JSON.parse(localStorage.getItem("jiwu_helper_cart")||"[]"),sheetCache={},shippingSettings={},orderLimits={};
+let savedTab=helperStorageRead("localStorage","jiwu_helper_tab");
+let currentTab=TABS[savedTab]?savedTab:"pending",allItems=[],allCategories=[],allTypes=[],selectedTypes=[],selectedRole=null,orderedCounts={},soldOutCounts={},cart=(()=>{try{const value=JSON.parse(helperStorageRead("localStorage","jiwu_helper_cart")||"[]");return Array.isArray(value)?value:[];}catch{return [];}})(),sheetCache={},shippingSettings={},orderLimits={};
 const tabScroll=document.getElementById("tab-scroll"),roleScroll=document.getElementById("role-scroll"),filterScroll=document.getElementById("filter-scroll");
 
 // 隱藏僅影響顯示與加入購物車，不刪除商品或已儲存排單。
@@ -857,7 +882,7 @@ async function switchTab(key){
   currentTab=key;
   selectedTypes=[];
   selectedRole=null;
-  localStorage.setItem("jiwu_helper_tab",key);
+  helperStorageWrite("localStorage","jiwu_helper_tab",key);
   window.scrollTo(0,0);
 
   document.body.classList.toggle("latest-tab",key==="latest"||key==="reminder");
